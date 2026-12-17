@@ -95,11 +95,7 @@ class BookDetailPage extends StatelessWidget {
 
     if (yakin != true || !context.mounted) return;
 
-    final success = await context.read<LoanCubit>().borrowBook(
-          bookId: current.id,
-          tanggalPinjam: pinjamCtrl.text.trim(),
-          tanggalKembali: kembaliCtrl.text.trim(),
-        );
+    final success = await context.read<LoanCubit>().borrowBook(current.id);
 
     if (success && context.mounted) {
       context.read<BookCubit>().loadBooks(); // Perbarui stok buku
@@ -115,6 +111,8 @@ class BookDetailPage extends StatelessWidget {
           orElse: () => book,
         );
         final isLoggedIn = context.watch<AuthCubit>().state.isLoggedIn;
+        final hasCover =
+            current.coverUrl != null && current.coverUrl!.isNotEmpty;
 
         return Scaffold(
           body: Column(
@@ -128,16 +126,16 @@ class BookDetailPage extends StatelessWidget {
                   child: ListView(
                     padding: const EdgeInsets.all(20),
                     children: [
-                      if (current.hasCover) ...[
+                      if (hasCover) ...[
                         GestureDetector(
                           onTap: () => openUrl(current.coverUrl!),
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(20),
                             child: Image.network(
-                              current.imageUrl,
+                              current.imageUrl!,
                               height: 260,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => const SizedBox(
+                              errorBuilder: (_, _, _) => const SizedBox(
                                 height: 120,
                                 child: Center(
                                   child: Icon(Icons.broken_image_rounded,

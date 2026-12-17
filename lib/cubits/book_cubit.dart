@@ -1,31 +1,73 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
-import '../models/book.dart';
+import '../database/local_db.dart';
 import '../models/upload_file.dart';
 import '../services/api_service.dart';
 import 'book_state.dart';
 
 class BookCubit extends Cubit<BookState> {
   final ApiService api;
+  final LocalDb db;
 
-  BookCubit(this.api) : super(const BookState());
+  BookCubit(this.api, {LocalDb? db})
+      : db = db ?? LocalDb.instance,
+        super(const BookState());
 
-  Future<void> loadBooks() async {
-    emit(BookState(books: state.books, isLoading: true));
+  String _formatNow() {
+    final now = DateTime.now();
+    final hh = now.hour.toString().padLeft(2, '0');
+    final mm = now.minute.toString().padLeft(2, '0');
+    final ss = now.second.toString().padLeft(2, '0');
+    return '${now.day}/${now.month}/${now.year} $hh:$mm:$ss';
+  }
+
+  Future<void> loadBooks({bool silent = false}) async {
+    // 1. Tampilkan data dari SQLite terlebih dahulu
+    final localBooks = await db.getBooksLocal();
+    final savedSync = await db.getSetting('last_sync_books');
+    emit(state.copyWith(
+      books: localBooks,
+      lastSync: savedSync,
+      isLoading: !silent && localBooks.isEmpty,
+      error: null,
+      message: null,
+    ));
+
+    // 2. Sinkronkan dengan REST API Laravel
     try {
-      final books = await api.getBooks();
-      emit(BookState(books: books));
-    } on ApiException catch (e) {
-      emit(BookState(books: state.books, errorText: e.message));
+      final serverBooks = await api.getBooks();
+      await db.replaceBooks(serverBooks);
+      final nowText = _formatNow();
+      await db.setSetting('last_sync_books', nowText);
+      emit(state.copyWith(
+        books: serverBooks,
+        lastSync: nowText,
+        isLoading: false,
+      ));
+    } catch (e) {
+      emit(state.copyWith(
+        isLoading: false,
+        error: localBooks.isEmpty ? e.toString() : null,
+      ));
     }
   }
 
   Future<void> loadBookDetail(int id) async {
-    emit(BookState(books: state.books, isLoading: true));
+    final local = await db.getBookLocal(id);
+    if (local != null) {
+      emit(state.copyWith(selectedBook: local, isLoading: false, error: null));
+    } else {
+      emit(state.copyWith(isLoading: true, error: null));
+    }
+
     try {
-      final book = await api.getBook(id);
-      emit(BookState(books: _replaceBook(book)));
-    } on ApiException catch (e) {
-      emit(BookState(books: state.books, message: e.message, isError: true));
+      final fresh = await api.getBook(id);
+      await db.upsertBook(fresh);
+      emit(state.copyWith(selectedBook: fresh, isLoading: false));
+    } catch (e) {
+      emit(state.copyWith(
+        isLoading: false,
+        error: local == null ? e.toString() : null,
+      ));
     }
   }
 
@@ -37,7 +79,7 @@ class BookCubit extends Cubit<BookState> {
     required String stok,
     UploadFile? cover,
   }) async {
-    emit(BookState(books: state.books, isSaving: true));
+    emit(state.copyWith(isSaving: true, error: null, message: null));
     try {
       final created = await api.createBook(
         judul: judul,
@@ -47,13 +89,15 @@ class BookCubit extends Cubit<BookState> {
         stok: stok,
         cover: cover,
       );
-      emit(BookState(
-        books: [created, ...state.books],
+      await db.upsertBook(created);
+      await loadBooks(silent: true);
+      emit(state.copyWith(
+        isSaving: false,
         message: 'Buku berhasil ditambahkan',
       ));
       return true;
-    } on ApiException catch (e) {
-      emit(BookState(books: state.books, message: e.message, isError: true));
+    } catch (e) {
+      emit(state.copyWith(isSaving: false, error: e.toString()));
       return false;
     }
   }
@@ -68,7 +112,7 @@ class BookCubit extends Cubit<BookState> {
     UploadFile? cover,
     bool removeCover = false,
   }) async {
-    emit(BookState(books: state.books, isSaving: true));
+    emit(state.copyWith(isSaving: true, error: null, message: null));
     try {
       final updated = await api.updateBook(
         id: id,
@@ -80,33 +124,34 @@ class BookCubit extends Cubit<BookState> {
         cover: cover,
         removeCover: removeCover,
       );
-      emit(BookState(
-        books: _replaceBook(updated),
+      await db.upsertBook(updated);
+      await loadBooks(silent: true);
+      emit(state.copyWith(
+        selectedBook: updated,
+        isSaving: false,
         message: 'Buku berhasil diperbarui',
       ));
       return true;
-    } on ApiException catch (e) {
-      emit(BookState(books: state.books, message: e.message, isError: true));
+    } catch (e) {
+      emit(state.copyWith(isSaving: false, error: e.toString()));
       return false;
     }
   }
 
   Future<bool> deleteBook(int id) async {
-    emit(BookState(books: state.books, isSaving: true));
+    emit(state.copyWith(isSaving: true, error: null, message: null));
     try {
       await api.deleteBook(id);
-      emit(BookState(
-        books: state.books.where((b) => b.id != id).toList(),
+      await db.deleteBookLocal(id);
+      await loadBooks(silent: true);
+      emit(state.copyWith(
+        isSaving: false,
         message: 'Buku berhasil dihapus',
       ));
       return true;
-    } on ApiException catch (e) {
-      emit(BookState(books: state.books, message: e.message, isError: true));
+    } catch (e) {
+      emit(state.copyWith(isSaving: false, error: e.toString()));
       return false;
     }
-  }
-
-  List<Book> _replaceBook(Book updated) {
-    return state.books.map((b) => b.id == updated.id ? updated : b).toList();
   }
 }

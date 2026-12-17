@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+
 import '../config/app_theme.dart';
 import '../cubits/auth_cubit.dart';
 import '../cubits/auth_state.dart';
 import '../cubits/book_cubit.dart';
 import '../cubits/book_state.dart';
+import '../cubits/connectivity_cubit.dart';
 import '../cubits/loan_cubit.dart';
+import '../cubits/theme_cubit.dart';
 import '../models/user.dart';
 import '../widgets/book_card.dart';
 import '../widgets/info_view.dart';
@@ -32,9 +35,10 @@ class _HomePageState extends State<HomePage> {
   }
 
   void _showProfile(BuildContext context, User user) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet(
       context: context,
-      backgroundColor: Colors.white,
+      backgroundColor: isDark ? Colors.grey.shade900 : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
@@ -50,17 +54,24 @@ class _HomePageState extends State<HomePage> {
                 child: Text(
                   user.name.isEmpty ? '?' : user.name[0].toUpperCase(),
                   style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 26,
-                      fontWeight: FontWeight.bold),
+                    color: Colors.white,
+                    fontSize: 26,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
-              Text(user.name,
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.bold)),
-              Text(user.email,
-                  style: const TextStyle(color: AppColors.textGrey)),
+              Text(
+                user.name,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              Text(
+                user.email,
+                style: const TextStyle(color: AppColors.textGrey),
+              ),
               const SizedBox(height: 24),
               SizedBox(
                 width: double.infinity,
@@ -69,7 +80,6 @@ class _HomePageState extends State<HomePage> {
                   onPressed: () {
                     Navigator.pop(sheetContext);
                     context.read<AuthCubit>().logout();
-                    context.read<LoanCubit>().clearLoans();
                   },
                   icon: const Icon(Icons.logout_rounded),
                   label: const Text('Logout'),
@@ -130,6 +140,7 @@ class _HomePageState extends State<HomePage> {
           body: Column(
             children: [
               _buildHeader(context, authState),
+              _buildConnectivityBanner(),
               Expanded(
                 child: _tabIndex == 0
                     ? _buildBookList(context)
@@ -148,10 +159,10 @@ class _HomePageState extends State<HomePage> {
 
     return Container(
       width: double.infinity,
-      padding: EdgeInsets.fromLTRB(24, topPadding + 16, 24, 24),
+      padding: EdgeInsets.fromLTRB(24, topPadding + 16, 16, 20),
       decoration: const BoxDecoration(
         gradient: AppColors.mainGradient,
-        borderRadius: BorderRadius.vertical(bottom: Radius.circular(32)),
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
       ),
       child: Row(
         children: [
@@ -177,6 +188,21 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
           ),
+          // Tombol Mode Terang / Gelap (disimpan ke SQLite)
+          BlocBuilder<ThemeCubit, ThemeMode>(
+            builder: (context, mode) {
+              final isDark = mode == ThemeMode.dark;
+              return IconButton(
+                tooltip: isDark ? 'Mode Terang' : 'Mode Gelap',
+                icon: Icon(
+                  isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                  color: Colors.white,
+                ),
+                onPressed: () => context.read<ThemeCubit>().toggleTheme(),
+              );
+            },
+          ),
+          const SizedBox(width: 4),
           if (!authState.isChecking)
             user == null
                 ? ElevatedButton.icon(
@@ -209,6 +235,44 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
+  Widget _buildConnectivityBanner() {
+    return BlocBuilder<ConnectivityCubit, ConnectivityState>(
+      builder: (context, conn) {
+        final lastSync = context.select((BookCubit c) => c.state.lastSync);
+        return Container(
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: conn.isOnline
+                ? Colors.green.shade700
+                : Colors.orange.shade800,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                conn.isOnline ? Icons.wifi_rounded : Icons.wifi_off_rounded,
+                color: Colors.white,
+                size: 16,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  conn.isOnline
+                      ? 'Online • Sinkron terakhir: ${lastSync ?? "Belum ada"}'
+                      : 'Offline (Data SQLite) • Sinkron terakhir: ${lastSync ?? "-"}',
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildBookList(BuildContext context) {
     return BlocBuilder<BookCubit, BookState>(
       builder: (context, state) {
@@ -218,11 +282,11 @@ class _HomePageState extends State<HomePage> {
           return const Center(child: CircularProgressIndicator());
         }
 
-        if (state.errorText != null && state.books.isEmpty) {
+        if (state.error != null && state.books.isEmpty) {
           return InfoView(
             icon: Icons.cloud_off_rounded,
             title: 'Oops, gagal terhubung',
-            subtitle: state.errorText!,
+            subtitle: state.error!,
             buttonText: 'Coba Lagi',
             onPressed: bookCubit.loadBooks,
           );
@@ -247,7 +311,7 @@ class _HomePageState extends State<HomePage> {
         return RefreshIndicator(
           onRefresh: bookCubit.loadBooks,
           child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
             itemCount: state.books.length,
             itemBuilder: (context, index) {
               final book = state.books[index];

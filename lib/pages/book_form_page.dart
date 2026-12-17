@@ -33,7 +33,11 @@ class _BookFormPageState extends State<BookFormPage> {
 
   bool get _isEdit => widget.book != null;
   bool get _showOldCover =>
-      _isEdit && widget.book!.hasCover && !_removeOldCover && _newCover == null;
+      _isEdit &&
+      widget.book!.coverUrl != null &&
+      widget.book!.coverUrl!.isNotEmpty &&
+      !_removeOldCover &&
+      _newCover == null;
 
   @override
   void initState() {
@@ -172,9 +176,12 @@ class _BookFormPageState extends State<BookFormPage> {
                       icon: Icons.calendar_today_rounded,
                       keyboardType: TextInputType.number,
                       validator: (v) {
-                        if (v == null || v.trim().isEmpty)
+                        if (v == null || v.trim().isEmpty) {
                           return 'Tahun wajib diisi';
-                        if (int.tryParse(v) == null) return 'Tahun harus angka';
+                        }
+                        if (int.tryParse(v) == null) {
+                          return 'Tahun harus angka';
+                        }
                         return null;
                       },
                     ),
@@ -185,9 +192,12 @@ class _BookFormPageState extends State<BookFormPage> {
                       icon: Icons.inventory_2_rounded,
                       keyboardType: TextInputType.number,
                       validator: (v) {
-                        if (v == null || v.trim().isEmpty)
+                        if (v == null || v.trim().isEmpty) {
                           return 'Stok wajib diisi';
-                        if (int.tryParse(v) == null) return 'Stok harus angka';
+                        }
+                        if (int.tryParse(v) == null) {
+                          return 'Stok harus angka';
+                        }
                         return null;
                       },
                     ),
@@ -245,7 +255,7 @@ class _BookFormPageState extends State<BookFormPage> {
                       ClipRRect(
                         borderRadius: BorderRadius.circular(16),
                         child: Image.network(
-                          widget.book!.imageUrl,
+                          widget.book!.imageUrl!,
                           height: 180,
                           fit: BoxFit.cover,
                         ),

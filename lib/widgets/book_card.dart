@@ -42,13 +42,13 @@ class BookCard extends StatelessWidget {
                 // Thumbnail sampul atau inisial judul
                 ClipRRect(
                   borderRadius: BorderRadius.circular(14),
-                  child: book.hasCover
+                  child: book.imageUrl != null && book.imageUrl!.isNotEmpty
                       ? Image.network(
-                          book.imageUrl,
+                          book.imageUrl!,
                           width: 64,
                           height: 84,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => _initialBox(color, initial),
+                          errorBuilder: (_, _, _) => _initialBox(color, initial),
                         )
                       : _initialBox(color, initial),
                 ),

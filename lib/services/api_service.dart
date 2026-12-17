@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
+import '../database/local_db.dart';
 import '../models/book.dart';
 import '../models/loan.dart';
 import '../models/upload_file.dart';
@@ -20,23 +20,11 @@ class ApiException implements Exception {
 
 class ApiService {
   final http.Client client;
+  final LocalDb db;
 
-  ApiService({http.Client? client}) : client = client ?? http.Client();
-
-  Future<String?> getToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getString('token');
-  }
-
-  Future<void> saveToken(String token) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('token', token);
-  }
-
-  Future<void> removeToken() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove('token');
-  }
+  ApiService({http.Client? client, LocalDb? db})
+      : client = client ?? http.Client(),
+        db = db ?? LocalDb.instance;
 
   Uri _url(String path) => Uri.parse('${ApiConfig.baseUrl}$path');
 
@@ -46,8 +34,10 @@ class ApiService {
       'Content-Type': 'application/json',
     };
     if (withToken) {
-      final token = await getToken();
-      if (token != null) headers['Authorization'] = 'Bearer $token';
+      final token = await db.getToken();
+      if (token != null && token.isNotEmpty) {
+        headers['Authorization'] = 'Bearer $token';
+      }
     }
     return headers;
   }
@@ -55,10 +45,10 @@ class ApiService {
   Future<dynamic> _send(Future<http.Response> Function() request) async {
     http.Response response;
     try {
-      response = await request().timeout(const Duration(seconds: 10));
+      response = await request().timeout(const Duration(seconds: 8));
     } catch (_) {
       throw ApiException(
-        'Tidak bisa terhubung ke server.\nPastikan Laravel berjalan di ${ApiConfig.baseUrl}',
+        'Tidak bisa terhubung ke server (Mode Offline / Server Mati)',
         0,
       );
     }
@@ -75,16 +65,11 @@ class ApiService {
     }
 
     String message = 'Terjadi kesalahan (kode ${response.statusCode})';
-
     switch (response.statusCode) {
       case 401:
-        if (data is Map && data['message'] == 'Unauthenticated.') {
-          message = 'Sesi login habis, silakan login ulang';
-        } else if (data is Map && data['message'] != null) {
-          message = data['message'].toString();
-        } else {
-          message = 'Email atau password salah (401)';
-        }
+        message = (data is Map && data['message'] != null)
+            ? data['message'].toString()
+            : 'Email/password salah atau sesi habis (401)';
         break;
       case 403:
         message = (data is Map && data['message'] != null)
@@ -99,7 +84,7 @@ class ApiService {
       case 409:
         message = (data is Map && data['message'] != null)
             ? data['message'].toString()
-            : 'Data bentrok / sudah terdaftar (409)';
+            : 'Data sudah terdaftar / bentrok (409)';
         break;
       case 422:
         if (data is Map && data['errors'] is Map) {
@@ -116,7 +101,6 @@ class ApiService {
           message = data['message'].toString();
         }
     }
-
     throw ApiException(message, response.statusCode);
   }
 
@@ -134,15 +118,12 @@ class ApiService {
     return {};
   }
 
+  // 1. AUTH
   Future<void> register(String name, String email, String password) async {
     await _send(() async => client.post(
           _url('/auth/register'),
           headers: await _headers(),
-          body: jsonEncode({
-            'name': name,
-            'email': email,
-            'password': password,
-          }),
+          body: jsonEncode({'name': name, 'email': email, 'password': password}),
         ));
   }
 
@@ -152,8 +133,9 @@ class ApiService {
           headers: await _headers(),
           body: jsonEncode({'email': email, 'password': password}),
         ));
-    await saveToken(data['access_token']);
-    return User.fromJson(data['user']);
+    final user = User.fromJson(data['user']);
+    await db.saveSession(data['access_token'], user);
+    return user;
   }
 
   Future<User> getMe() async {
@@ -171,10 +153,11 @@ class ApiService {
             headers: await _headers(withToken: true),
           ));
     } finally {
-      await removeToken();
+      await db.clearSession();
     }
   }
 
+  // 2. BOOKS
   Future<List<Book>> getBooks() async {
     final data = await _send(() async => client.get(
           _url('/books'),
@@ -201,7 +184,6 @@ class ApiService {
     headers.remove('Content-Type');
     request.headers.addAll(headers);
     request.fields.addAll(fields);
-
     if (cover != null) {
       request.files.add(http.MultipartFile.fromBytes(
         'cover',
@@ -209,8 +191,7 @@ class ApiService {
         filename: cover.name,
       ));
     }
-
-    final streamed = await client.send(request);
+    final streamed = await client.send(request).timeout(const Duration(seconds: 12));
     return http.Response.fromStream(streamed);
   }
 
@@ -269,6 +250,7 @@ class ApiService {
         ));
   }
 
+  // 3. LOANS
   Future<List<Loan>> getLoans() async {
     final data = await _send(() async => client.get(
           _url('/loans'),

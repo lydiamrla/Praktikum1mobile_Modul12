@@ -1,80 +1,88 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../database/local_db.dart';
 import '../services/api_service.dart';
 import 'loan_state.dart';
 
 class LoanCubit extends Cubit<LoanState> {
   final ApiService api;
+  final LocalDb db;
 
-  LoanCubit(this.api) : super(const LoanState());
+  LoanCubit(this.api, {LocalDb? db})
+      : db = db ?? LocalDb.instance,
+        super(const LoanState());
 
-  Future<void> loadLoans() async {
-    emit(LoanState(loans: state.loans, isLoading: true));
+  Future<void> loadLoans({bool silent = false}) async {
+    // 1. Tampilkan dari SQLite dulu
+    final localLoans = await db.getLoansLocal();
+    emit(state.copyWith(
+      loans: localLoans,
+      isLoading: !silent && localLoans.isEmpty,
+      error: null,
+      message: null,
+    ));
+
+    // 2. Sinkronkan dengan API
     try {
-      final loans = await api.getLoans();
-      emit(LoanState(loans: loans));
-    } on ApiException catch (e) {
-      emit(LoanState(loans: state.loans, errorText: e.message));
+      final serverLoans = await api.getLoans();
+      await db.replaceLoans(serverLoans);
+      emit(state.copyWith(loans: serverLoans, isLoading: false));
+    } catch (e) {
+      emit(state.copyWith(
+        isLoading: false,
+        error: localLoans.isEmpty ? e.toString() : null,
+      ));
     }
   }
 
-  Future<bool> borrowBook({
-    required int bookId,
-    required String tanggalPinjam,
-    String? tanggalKembali,
-  }) async {
-    emit(LoanState(loans: state.loans, isSaving: true));
+  Future<bool> borrowBook(int bookId) async {
+    emit(state.copyWith(isSaving: true, error: null, message: null));
     try {
-      final created = await api.createLoan(
-        bookId: bookId,
-        tanggalPinjam: tanggalPinjam,
-        tanggalKembali: tanggalKembali,
-      );
-      emit(LoanState(
-        loans: [created, ...state.loans],
+      final today = DateTime.now().toIso8601String().split('T').first;
+      final loan = await api.createLoan(bookId: bookId, tanggalPinjam: today);
+      await db.upsertLoan(loan);
+      await loadLoans(silent: true);
+      emit(state.copyWith(
+        isSaving: false,
         message: 'Buku berhasil dipinjam',
       ));
       return true;
-    } on ApiException catch (e) {
-      emit(LoanState(loans: state.loans, message: e.message, isError: true));
+    } catch (e) {
+      emit(state.copyWith(isSaving: false, error: e.toString()));
       return false;
     }
   }
 
-  Future<bool> returnBook(int loanId) async {
-    emit(LoanState(loans: state.loans, isSaving: true));
+  Future<bool> returnBook(int id) async {
+    emit(state.copyWith(isSaving: true, error: null, message: null));
     try {
-      final updated = await api.returnLoan(loanId);
-      final updatedList =
-          state.loans.map((l) => l.id == loanId ? updated : l).toList();
-      emit(LoanState(
-        loans: updatedList,
-        message: 'Status diubah menjadi Dikembalikan',
+      final updated = await api.returnLoan(id);
+      await db.upsertLoan(updated);
+      await loadLoans(silent: true);
+      emit(state.copyWith(
+        isSaving: false,
+        message: 'Buku berhasil dikembalikan',
       ));
       return true;
-    } on ApiException catch (e) {
-      // Menangkap error 403 dari Laravel jika bukan miliknya
-      emit(LoanState(loans: state.loans, message: e.message, isError: true));
+    } catch (e) {
+      emit(state.copyWith(isSaving: false, error: e.toString()));
       return false;
     }
   }
 
-  Future<bool> deleteLoan(int loanId) async {
-    emit(LoanState(loans: state.loans, isSaving: true));
+  Future<bool> deleteLoan(int id) async {
+    emit(state.copyWith(isSaving: true, error: null, message: null));
     try {
-      await api.deleteLoan(loanId);
-      emit(LoanState(
-        loans: state.loans.where((l) => l.id != loanId).toList(),
-        message: 'Data peminjaman berhasil dihapus',
+      await api.deleteLoan(id);
+      await db.deleteLoanLocal(id);
+      await loadLoans(silent: true);
+      emit(state.copyWith(
+        isSaving: false,
+        message: 'Riwayat peminjaman dihapus',
       ));
       return true;
-    } on ApiException catch (e) {
-      // Menangkap error 403 dari Laravel jika bukan miliknya
-      emit(LoanState(loans: state.loans, message: e.message, isError: true));
+    } catch (e) {
+      emit(state.copyWith(isSaving: false, error: e.toString()));
       return false;
     }
-  }
-
-  void clearLoans() {
-    emit(const LoanState());
   }
 }

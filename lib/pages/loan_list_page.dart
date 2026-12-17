@@ -30,11 +30,11 @@ class LoanListPage extends StatelessWidget {
           return const Center(child: CircularProgressIndicator());
         }
 
-        if (state.errorText != null && state.loans.isEmpty) {
+        if (state.error != null && state.loans.isEmpty) {
           return InfoView(
             icon: Icons.cloud_off_rounded,
             title: 'Gagal Memuat Peminjaman',
-            subtitle: state.errorText!,
+            subtitle: state.error!,
             buttonText: 'Coba Lagi',
             onPressed: loanCubit.loadLoans,
           );
@@ -64,6 +64,7 @@ class LoanListPage extends StatelessWidget {
             itemBuilder: (context, index) {
               final loan = state.loans[index];
               final isMine = loan.userId == currentUser.id;
+              final isDipinjam = loan.status.toLowerCase() == 'dipinjam';
               final bookTitle =
                   loan.book?.judul ?? 'Buku #${loan.bookId}';
 
@@ -100,7 +101,7 @@ class LoanListPage extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(
-                            color: (loan.isDipinjam
+                            color: (isDipinjam
                                     ? AppColors.warning
                                     : AppColors.success)
                                 .withValues(alpha: 0.15),
@@ -111,7 +112,7 @@ class LoanListPage extends StatelessWidget {
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
-                              color: loan.isDipinjam
+                              color: isDipinjam
                                   ? AppColors.warning
                                   : AppColors.success,
                             ),
@@ -139,7 +140,7 @@ class LoanListPage extends StatelessWidget {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        if (loan.isDipinjam)
+                        if (isDipinjam)
                           TextButton.icon(
                             onPressed: () async {
                               final ok = await loanCubit.returnBook(loan.id);
